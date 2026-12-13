@@ -18,32 +18,103 @@ function touchStreak() {
   P.streak = P.last === y ? P.streak + 1 : 1; P.last = t; save(); renderStats();
 }
 
-/* ---------- النطق (TTS) ---------- */
+/* ---------- النطق (TTS) — محرك متين يعمل على الكمبيوتر والموبايل ---------- */
+const TTS_OK = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
 let VOICES = [];
-const loadVoices = () => { VOICES = speechSynthesis.getVoices(); };
-if ("speechSynthesis" in window) { loadVoices(); speechSynthesis.onvoiceschanged = () => { loadVoices(); fillVoiceSelect(); }; }
-const voicesFor = l => VOICES.filter(v => v.lang.replace("_", "-").toLowerCase().startsWith(LC[l].slice(0, 2)));
+const BAD_VOICES = new Set();
+const loadVoices = () => { if (TTS_OK) { const v = speechSynthesis.getVoices(); if (v.length) VOICES = v; } };
+if (TTS_OK) {
+  loadVoices();
+  if (speechSynthesis.addEventListener) speechSynthesis.addEventListener("voiceschanged", () => { loadVoices(); if (typeof fillVoiceSelect === "function") fillVoiceSelect(); });
+  else speechSynthesis.onvoiceschanged = () => { loadVoices(); fillVoiceSelect(); };
+  // بعض المتصفحات (Safari/أندرويد) تحمّل الأصوات متأخرة بدون حدث
+  let tries = 0; const iv = setInterval(() => { loadVoices(); if (VOICES.length || ++tries > 20) { clearInterval(iv); if (typeof fillVoiceSelect === "function") fillVoiceSelect(); } }, 250);
+}
+const vlang = v => v.lang.replace("_", "-").toLowerCase();
+const voicesFor = l => VOICES.filter(v => vlang(v).startsWith(LC[l].slice(0, 2)) && !BAD_VOICES.has(v.name));
 function pickVoice(l) {
   const list = voicesFor(l); if (!list.length) return null;
   const saved = list.find(v => v.name === P.voices[l]); if (saved) return saved;
-  const sc = v => (/natural|online|neural/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 2 : 0) + (v.lang.replace("_", "-") === LC[l] ? 1 : 0);
+  const sc = v => (/natural|online|neural/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 2 : 0) + (vlang(v) === LC[l].toLowerCase() ? 1 : 0) + (v.localService ? 1 : 0);
   return list.slice().sort((a, b) => sc(b) - sc(a))[0];
 }
-function speak(text, l, rate) {
-  return new Promise(res => {
-    if (!("speechSynthesis" in window)) return res();
-    speechSynthesis.cancel();
-    setTimeout(() => {
+function ttsToast(msg) {
+  let t = document.getElementById("ttsToast");
+  if (!t) { t = document.createElement("div"); t.id = "ttsToast"; t.className = "toast"; document.body.appendChild(t); t.addEventListener("click", () => t.classList.remove("show")); }
+  t.innerHTML = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 12000);
+}
+function ttsHelp(l) {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua), android = /Android/.test(ua);
+  const name = { en: "الإنجليزية", de: "الألمانية", tr: "التركية", fr: "الفرنسية", ar: "العربية" }[l] || "";
+  ttsToast(`🔇 <b>تعذّر تشغيل الصوت ${name ? "باللغة " + name : ""}.</b><br>` + (ios
+    ? "تأكد أن زر الصامت 🔕 على جانب الآيفون غير مفعّل، وارفع الصوت. ثم: الإعدادات ← تسهيلات الاستخدام ← المحتوى المنطوق ← الأصوات ← نزّل صوت اللغة."
+    : android ? "ارفع صوت الوسائط 🔊. ثم: الإعدادات ← تحويل النص إلى كلام (Text-to-speech) ← اختر <b>Google</b> ← نزّل بيانات صوت اللغة. استخدم متصفح <b>Chrome</b>."
+    : "ارفع صوت الجهاز 🔊 واستخدم <b>Chrome</b> أو <b>Edge</b>. إذا استمرت المشكلة: اختر صوتاً آخر من قائمة «الصوت» أعلى الصفحة، أو أعد تحميل الصفحة.") + "<br><small>اضغط لإغلاق الرسالة</small>");
+}
+// iOS/Safari: أول نطق يجب أن يبدأ من لمسة المستخدم — نفتح المحرك عند أول لمسة
+let ttsUnlocked = false;
+function ttsUnlock() {
+  if (ttsUnlocked || !TTS_OK) return; ttsUnlocked = true;
+  try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; u.rate = 2; speechSynthesis.speak(u); } catch (e) {}
+}
+document.addEventListener("touchend", ttsUnlock, { capture: true });
+document.addEventListener("mousedown", ttsUnlock, { capture: true });
+
+// نطق مقطع واحد مع محاولات بديلة: الصوت المختار ← بدون تحديد صوت ← صوت محلي
+let speakSeq = 0;
+function ttsChunk(text, l, rate, seq, opts = {}) {
+  return new Promise(resolve => {
+    if (!VOICES.length) loadVoices();
+    const first = opts.voice !== undefined ? opts.voice : pickVoice(l);
+    const local = voicesFor(l).find(v => v.localService && v !== first) || null;
+    const attempts = [first, null, local].filter((v, i, a) => i === 0 || (v !== first && a.indexOf(v) === i));
+    let k = 0;
+    const tryOne = () => {
+      if (seq !== speakSeq) return resolve(true);
+      const voice = attempts[k];
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = LC[l]; const v = pickVoice(l); if (v) u.voice = v;
-      u.rate = rate ?? P.rate;
-      let done = false; const fin = () => { if (!done) { done = true; res(); } };
-      u.onend = fin; u.onerror = fin;
-      setTimeout(fin, 1500 + text.length * 160 / (u.rate || 1));
-      speechSynthesis.speak(u);
-    }, 60);
+      u.lang = voice ? voice.lang.replace("_", "-") : LC[l];
+      if (voice) { try { u.voice = voice; } catch (e) {} }
+      u.rate = Math.min(2, Math.max(0.3, +rate || 1)); u.pitch = opts.pitch || 1; u.volume = 1;
+      let started = false, finished = false;
+      const done = ok => { if (finished) return; finished = true; clearTimeout(guard); clearTimeout(safety); resolve(ok); };
+      const next = () => {
+        if (finished) return; finished = true; clearTimeout(guard); clearTimeout(safety);
+        if (voice) BAD_VOICES.add(voice.name);
+        try { speechSynthesis.cancel(); } catch (e) {}
+        if (++k < attempts.length && seq === speakSeq) setTimeout(tryOne, 80); else resolve(false);
+      };
+      u.onstart = () => { started = true; clearTimeout(guard); safety = setTimeout(() => done(true), 4000 + text.length * 140 / u.rate); };
+      u.onend = () => done(true);
+      u.onerror = e => { if (e.error === "interrupted" || e.error === "canceled") done(true); else if (!started) next(); else done(true); };
+      // إذا لم يبدأ الصوت خلال مهلة → المحرك عالق أو الصوت لا يعمل → جرّب البديل
+      let safety, guard = setTimeout(() => { if (!started && !speechSynthesis.speaking) next(); else if (!started) { guard = setTimeout(() => { if (!started) next(); }, 3000); } }, voice && !voice.localService ? 3500 : 1800);
+      try { if (speechSynthesis.paused) speechSynthesis.resume(); speechSynthesis.speak(u); } catch (e) { next(); }
+    };
+    tryOne();
   });
 }
+// تقسيم النص الطويل لجمل (Chrome يقطع الصوت بعد ~15 ثانية)
+function ttsSplit(text) {
+  const parts = String(text).match(/[^.!?؟]+[.!?؟]*["')\]]*\s*/g) || [String(text)];
+  const out = []; let cur = "";
+  for (const p of parts) { if ((cur + p).length > 180 && cur) { out.push(cur.trim()); cur = p; } else cur += p; }
+  if (cur.trim()) out.push(cur.trim());
+  return out.length ? out : [String(text)];
+}
+// opts: {voice, pitch, keep:true (لا تقطع ما قبله)}
+async function speak(text, l, rate, opts = {}) {
+  if (!TTS_OK) { ttsHelp(l); return; }
+  if (!text || !String(text).trim()) return;
+  if (!opts.keep) { speakSeq++; if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); }
+  const seq = speakSeq;
+  for (const c of ttsSplit(text)) {
+    if (seq !== speakSeq) return;
+    const ok = await ttsChunk(c, l, rate ?? P.rate, seq, opts);
+    if (!ok) { if (seq === speakSeq) ttsHelp(l); return; }
+  }
+}
+function stopSpeak() { speakSeq++; if (TTS_OK) speechSynthesis.cancel(); }
 
 /* ---------- التعرف على الكلام (STT) + تسجيل صوتك ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -56,7 +127,7 @@ async function getStream() {
 function listen(l) {
   return new Promise(async (resolve, reject) => {
     if (!SR) return reject("unsupported");
-    speechSynthesis.cancel();
+    stopSpeak();
     const stream = await getStream();
     let recorder = null; const chunks = [];
     if (stream && window.MediaRecorder) {
@@ -189,7 +260,7 @@ const main = () => $("#main");
 const LANGS = ["en", "de", "tr", "fr"];
 function route() {
   const parts = (location.hash.slice(2) || "").split("/").filter(Boolean);
-  speechSynthesis.cancel(); dialogRun = false;
+  stopSpeak(); dialogRun = false;
   if (typeof ieltsCleanup === "function") { ieltsCleanup(); lPlaying = false; }
   if (typeof weekCleanup === "function") weekCleanup();
   $$(".nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#/" + (parts[0] === "lang" ? "lang/" + parts[1] : parts[0] || "")));
@@ -473,7 +544,7 @@ document.addEventListener("click", async e => {
   else if (act === "dlg-cat") { dlgCat = a.dataset.c; route(); }
   else if (act === "dlg-random") { const ds = DATA[a.dataset.l].dialogs.filter(d => !P.done["dialog:" + a.dataset.l + ":" + d.id]); const pool = ds.length ? ds : DATA[a.dataset.l].dialogs; location.hash = `#/lang/${a.dataset.l}/dialog/${pool[Math.random() * pool.length | 0].id}`; }
   else if (act === "dlg-run") { if (!dialogRun) runDialog(); }
-  else if (act === "dlg-stop") { dialogRun = false; speechSynthesis.cancel(); if (activeRec) activeRec.abort(); }
+  else if (act === "dlg-stop") { dialogRun = false; stopSpeak(); if (activeRec) activeRec.abort(); }
   else if (act === "art-ans" && artState) {
     const ok = a.dataset.a === artState.a; artState.n++; if (ok) artState.ok++;
     if (ok) { P.xp += 1; save(); renderStats(); }

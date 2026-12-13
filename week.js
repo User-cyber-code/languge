@@ -157,7 +157,7 @@ function weekDay(D) {
   fillVoiceSelect();
 }
 async function wkShadow(text, rate) {
-  speechSynthesis.cancel(); const sents = text.match(/[^.!?]+[.!?]/g) || [text];
+  stopSpeak(); const sents = text.match(/[^.!?]+[.!?]/g) || [text];
   WK.shadowing = true;
   for (const s of sents) { if (!WK.shadowing) break; await speak(s.trim(), "en", (P.rate || 1) * rate); await sleep(250); }
   WK.shadowing = false;
@@ -190,7 +190,7 @@ function wkRecord(btn) {
     return;
   }
   if (!SR) { out.innerHTML = `<div class="warn">استخدم Chrome أو Edge للتسجيل.</div>`; return; }
-  speechSynthesis.cancel(); btn.textContent = "⏹ أنهيت"; out.innerHTML = `<div class="ltext" dir="ltr" id="wkLive">…</div>`;
+  stopSpeak(); btn.textContent = "⏹ أنهيت"; out.innerHTML = `<div class="ltext" dir="ltr" id="wkLive">…</div>`;
   WK.rec = longListen(t => { const el = $("#wkLive"); if (el) el.textContent = t; });
   const st = Date.now(); WK.timer = setInterval(() => { const el = $("#wkT"); if (el) el.textContent = fmt((Date.now() - st) / 1000); if ((Date.now() - st) > 180000) wkRecord(btn); }, 250);
 }
@@ -199,7 +199,7 @@ document.addEventListener("click", e => {
   const a = e.target.closest("[data-act]"); if (!a) return;
   const act = a.dataset.act;
   if (act === "wk-shadow") wkShadow($(".shadow").textContent, +a.dataset.r);
-  else if (act === "wk-stop") { WK.shadowing = false; speechSynthesis.cancel(); }
+  else if (act === "wk-stop") { WK.shadowing = false; stopSpeak(); }
   else if (act === "wk-rec") wkRecord(a);
 });
 document.addEventListener("change", e => {

@@ -184,7 +184,7 @@ async function spNext() {
 }
 function spRecord(maxSecs) {
   if (!SR) { $("#spAns").innerHTML = `<div class="warn">استخدم Chrome أو Edge لتسجيل الإجابات.</div>`; return; }
-  ieltsCleanup(); speechSynthesis.cancel();
+  ieltsCleanup(); stopSpeak();
   const ans = $("#spAns");
   ans.innerHTML = `<div class="live"><div class="ie-ctrl"><span class="dot"></span><span class="timer" id="spT">0:00</span><button class="btn primary" data-act="ie-stop">⏹ أنهيت إجابتي</button></div><div class="ltext" dir="ltr" id="spLive">…</div></div>`;
   $$("[data-act=ie-answer],[data-act=ie-skipprep]").forEach(b => b.disabled = true);
@@ -286,7 +286,7 @@ async function lPlay(L) {
   const vs = voicesFor("en"); const vA = pickVoice("en"); const vB = vs.find(v => v !== vA && v.lang.replace("_", "-").toLowerCase().startsWith("en-gb")) || vs.find(v => v !== vA) || vA;
   for (let i = 0; i < L.script.length && lPlaying; i++) {
     const [who, text] = L.script[i]; $("#lStat").textContent = `🔊 ${i + 1}/${L.script.length}`;
-    await new Promise(res => { const u = new SpeechSynthesisUtterance(text); u.lang = "en-GB"; const v = who === "A" ? vA : vB; if (v) u.voice = v; if (v === vA && who === "B") u.pitch = 1.35; u.rate = .95; u.onend = u.onerror = res; speechSynthesis.speak(u); setTimeout(res, 2000 + text.length * 120); });
+    const v = who === "A" ? vA : vB; await speak(text, "en", .95, { voice: v || null, pitch: v === vA && who === "B" ? 1.35 : 1, keep: i > 0 });
     await sleep(350);
   }
   lPlaying = false; $("#lStat").textContent = "✅ انتهى التسجيل";
@@ -381,7 +381,7 @@ document.addEventListener("click", e => {
   else if (act === "ie-retry") { IE.sp.i--; spNext(); }
   else if (act === "ie-restart") spStart(IE.sp.t.id);
   else if (act === "ie-lplay") lPlay(IELTS_LISTENING.find(x => x.id === a.dataset.id));
-  else if (act === "ie-lstop") { lPlaying = false; speechSynthesis.cancel(); }
+  else if (act === "ie-lstop") { lPlaying = false; stopSpeak(); }
   else if (act === "ie-lcheck") {
     const L = IELTS_LISTENING.find(x => x.id === a.dataset.id); const ok = checkQs(L.qs, $("#lQs"));
     $("#lRes").innerHTML = `<div class="report"><div class="rhead"><div class="score big">${ok}/${L.qs.length}</div><div><h2>Band تقريبي: ${bandFromPct(ok / L.qs.length)}</h2><p class="muted">راجع كل خطأ: هل فاتتك الكلمة؟ أم أخطأت التهجئة؟</p></div></div>
